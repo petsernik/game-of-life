@@ -1,14 +1,8 @@
 from itertools import product
 import pygame
-import numpy as np
 
 # Audio settings
 SAMPLE_RATE = 44100
-pygame.mixer.pre_init(frequency=SAMPLE_RATE, size=-16, channels=1, buffer=512)  # lower buffer for latency
-pygame.init()
-pygame.mixer.set_num_channels(64)  # allow up to 64 simultaneous voices
-
-# --- precompute everything once into a cache ---
 MAJOR_STEPS = [0, 2, 4, 5, 7, 9, 11]
 ALL_STEPS = [12 * k + x for k, x in product(range(3), MAJOR_STEPS)] + [12 * 3]
 TONALITIES = [36, 43, 38, 45, 40, 47, 42, 37]
@@ -19,7 +13,8 @@ _sound_cache = {}
 def get_sound(midi: int, duration: float = 1.0) -> pygame.mixer.Sound:
     key = (midi, duration)
     if key not in _sound_cache:
-        # generate and stash
+        import numpy as np
+
         freq = 440.0 * 2 ** ((midi - 69) / 12)
         t = np.linspace(0, duration, int(SAMPLE_RATE * duration), False)
         wave = (0.6 * np.sin(2 * np.pi * freq * t)
@@ -54,6 +49,8 @@ def get_sound(midi: int, duration: float = 1.0) -> pygame.mixer.Sound:
             env[s_end:] = np.linspace(sustain_level, 0, total_len - s_end)
         wave *= env
         audio = np.clip(wave * 32767, -32767, 32767).astype(np.int16)
+        if len(_sound_cache) >= 32:
+            del _sound_cache[next(iter(_sound_cache))]
         _sound_cache[key] = pygame.mixer.Sound(buffer=audio.tobytes())
 
     return _sound_cache[key]
@@ -71,20 +68,21 @@ def normalize_volumes():
 
 
 def stop_music():
-    # find truly busy channels
-    busy = [pygame.mixer.Channel(i)
-            for i in range(pygame.mixer.get_num_channels())
-            if pygame.mixer.Channel(i).get_busy()]
-    for ch in busy:
-        ch.set_volume(0)
-
+    if pygame.mixer.get_init():
+        pygame.mixer.stop()
 
 
 def play_note(tonality_index, x, y, note_dur=1.0, pause=0.0, sequentially=False):
+    if not pygame.mixer.get_init():
+        try:
+            pygame.mixer.init(frequency=SAMPLE_RATE, size=-16, channels=1, buffer=512)
+            pygame.mixer.set_num_channels(64)
+        except pygame.error:
+            return
     midi = TONALITIES[tonality_index] + ALL_STEPS[2 * y + x]
     snd = get_sound(midi, note_dur)
     # grab a free channel, forcing if none free
-    ch = pygame.mixer.find_channel(force=True)  # will steal oldest if needed :contentReference[oaicite:1]{index=1}
+    ch = pygame.mixer.find_channel(force=True)
     ch.play(snd)
     normalize_volumes()
     if sequentially:

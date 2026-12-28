@@ -6,7 +6,6 @@ class KeyboardKey:
     def __init__(self):
         self.is_pressed = False
         self.seconds = time()
-        self.game_pause = True
         self.hold = False
 
     def down(self):

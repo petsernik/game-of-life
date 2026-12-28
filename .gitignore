@@ -1,0 +1,9 @@
+/tmp/
+/.venv/
+__pycache__/
+*.py[cod]
+/build/
+/dist/
+/__parameters__
+/__parameters__.tmp
+.DS_Store

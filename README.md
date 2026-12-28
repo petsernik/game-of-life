@@ -46,7 +46,20 @@ Cross-platform implementation of this game in Python in which you can
 
 ## Notes
 
-Just saying that the \_\_parameters\_\_ file is a save file, it is created and then overwritten every time you save.
+The game reads older `__parameters__` files. Saving replaces that file with a compact
+HashLife snapshot. Older releases cannot open the new format. Copy the old file first
+if you need to use both versions.
+
+The simulation shares identical colored quadrants and caches their evolution.
+V and B navigate recorded generations without rerunning the simulation. The latest
+nine generations stay ready to draw. Older generations share a compact in-memory
+archive. Memory use grows with the length of the session and the number of distinct
+blocks. Editing a past generation discards the future of that timeline.
+
+Playback draws each generation in order, including every phase of a glider. The FPS
+setting is a target. If the display reports a lower refresh rate, the game shows it
+beside the target and paces playback accordingly. Slow frames delay playback without
+skipping generations.
 
 You can add/remove PNG images from the gallery folder to update arts (if the width or height of the PNG
 is greater than ~50 pixels, the image will be reduced).
@@ -55,10 +68,23 @@ is greater than ~50 pixels, the image will be reduced).
 
 You can download the executable file from Releases.
 
+#### First touchpad tap ignored after changing colors
+
+If you press a number key to change colors and need to tap twice to place a glider,
+Windows may be filtering out the first tap. [Accidental Activation Prevention](https://learn.microsoft.com/en-us/windows-hardware/design/component-guidelines/touchpad-tuning-guidelines#accidental-activation-prevention)
+briefly suppresses touchpad input after a keypress.
+
+1. Press **Win + R**, enter `ms-settings:devices-touchpad`, and press **Enter**.
+2. Under **Taps**, note your current **Touchpad sensitivity** setting and select **Most sensitive**.
+3. In the game, switch colors and immediately tap an empty spot to place a glider.
+
+This setting affects all apps. If you notice accidental taps while typing, return to
+the same menu and restore your previous setting.
+
 ### All platforms
 
 Download this repository (with `git clone` or directly from GitHub). Also, you need to
-install [Python](https://www.python.org/downloads/) and (
+install [Python 3.11 or newer](https://www.python.org/downloads/) and (
 optional) [PyCharm Community Edition](https://www.jetbrains.com/pycharm/download/). After that open terminal / cmd /
 PowerShell.
 
@@ -88,10 +114,11 @@ python -m venv .venv
 .venv\Scripts\activate.ps1 # works for all platforms from PS
 ```
 
-Install necessary libraries:
+Install the dependencies in the virtual environment. The `pygame-ce` package provides
+the `pygame` module. Install only one Pygame distribution in this environment.
 
 ```bash
-pip install pygame screeninfo numpy
+python -m pip install pygame-ce numpy
 ```
 
 Now you can run main.py and enjoy the game:
@@ -99,6 +126,8 @@ Now you can run main.py and enjoy the game:
 ```bash
 python main.py
 ```
+
+Run the tests from the repository root with `python -m unittest discover -s tests`.
 
 If you want to build .exe yourself:
 

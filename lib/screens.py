@@ -9,21 +9,77 @@ from lib.rect import blit_text
 from globals import Global
 
 
-def update_screen(context: UIContext) -> None:
-    if context.running_screen == 1:
-        update_screen1(context)
-    elif context.running_screen == 2:
-        update_screen2(context)
+def draw_info(context, screen):
+    if context.surf is None:
+        context.surf = pygame.Surface((context.info_rect.width(), 3 * screen.get_height()))
+        context.surf.fill(CellStorage.colors["white"])
+        blit_text(context.surf, Global.INFO_TEXT, (0, 0), pygame.font.SysFont('Courier New', 22))
+    x, y = context.play_box.pos()
+    screen.blit(context.surf, (x, y + context.play_box.height()),
+                (0, context.shift_info_text_y, *context.surf.get_size()))
+
+
+def _frame_interval(context):
+    if context.refresh_rate > 0:
+        return max(Global.dt, 1 / context.refresh_rate)
+    return Global.dt
+
+
+def _seeking(context):
+    return context.keyboard['v'].is_pressed or context.keyboard['b'].is_pressed
+
+
+def _paint_at(context, pos, *, click=False, inventory=False):
+    cell = CellStorage.get_ij(*pos, s2=inventory)
+    # A click toggles once. Dragging starts as soon as the pointer enters
+    # another cell, even when both events arrive in the same frame.
+    if not click and (context.drag_cell is None or cell == context.drag_cell):
+        return
+    context.drag_cell = cell
+    if inventory:
+        CellStorage.edit_pattern(*cell, toggle=click)
     else:
-        raise "can't handle running screen"
+        CellStorage.paint(*cell, fake=context.fake_drawing, toggle=click)
 
 
-def update_screen1(context: UIContext):
-    screen = CellStorage.screen
-    screen.fill(CellStorage.colors["white"])
-    no_event = True
-    for event in pygame.event.get():
-        no_event = False
+def _wait_ms(context):
+    # Wake for input immediately, or for the earliest active timer.
+    now = time()
+    delay = 1.0
+    if context.save.light:
+        delay = min(delay, context.save.timer + 0.16 - now)
+    if context.running_screen == 1:
+        if not CellStorage.pause or _seeking(context):
+            delay = min(delay, Global.t + _frame_interval(context) - now)
+        if any(context.keyboard[k].is_pressed for k in '67'):
+            delay = min(delay, Global.t_ui + Global.dt_ui - now)
+        if context.slow_mode and not _seeking(context) and CellStorage.history.next_missing() is not None:
+            delay = 0
+    return max(0, int(delay * 1000))
+
+
+def update_screen(context: UIContext) -> None:
+    timeout = 0 if context.redraw else _wait_ms(context)
+    events = []
+    if timeout:
+        first = pygame.event.wait(timeout)
+        if first.type != pygame.NOEVENT:
+            events.append(first)
+    events.extend(pygame.event.get())
+    redraw = context.redraw or bool(events) or context.save.light
+    context.redraw = False
+    if context.running_screen == 1:
+        update_screen1(context, events, redraw)
+    elif redraw:
+        update_screen2(context, events)
+
+
+def update_screen1(context: UIContext, events, redraw):
+    was_paused = CellStorage.pause
+    was_seeking = _seeking(context)
+    initial_frame = CellStorage.history.frame
+    placed = False
+    for event in events:
         if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
             context.running = False
 
@@ -71,31 +127,19 @@ def update_screen1(context: UIContext):
                 CellStorage.increase_default_transparency()
             elif key == 'v':
                 CellStorage.left_frame()
-                context.keyboard['v'].game_pause = context.keyboard['b'].game_pause if context.keyboard[
-                    'b'].is_pressed else CellStorage.pause
             elif key == 'b':
                 CellStorage.right_frame()
-                context.keyboard['b'].game_pause = context.keyboard['v'].game_pause if context.keyboard[
-                    'v'].is_pressed else CellStorage.pause
             elif key == 'm':
                 Global.use_music = not Global.use_music
                 if not Global.use_music:
                     stop_music()
 
-        if context.keyboard['ctrl'].is_pressed:
-            if context.keyboard['k'].is_pressed:
-                Global.fake_cells.clear()
-            if context.keyboard['s'].is_pressed:
+            elif key == 'k':
+                CellStorage.clear(fake=context.keyboard['ctrl'].is_pressed)
+            elif key == 's' and context.keyboard['ctrl'].is_pressed:
                 context.save.launch()
-            if context.keyboard['z'].is_pressed:
+            elif key == 'z' and context.keyboard['ctrl'].is_pressed:
                 context.save.upd_by_file(full=False)
-        elif context.keyboard['k'].is_pressed:
-            CellStorage.clear()
-
-        if event.type == pygame.KEYUP and event.key == pygame.K_v:
-            CellStorage.pause = context.keyboard['v'].game_pause
-        if event.type == pygame.KEYUP and event.key == pygame.K_b:
-            CellStorage.pause = context.keyboard['b'].game_pause
 
         if event.type == pygame.KEYDOWN and event.key == pygame.K_UP:
             CellStorage.set_next_figure()
@@ -118,49 +162,24 @@ def update_screen1(context: UIContext):
             CellStorage.update_draw_mode()
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            context.drag_cell = None
             x, y = event.pos
-            __break = False
             for btn in context.buttons1:
                 if btn.collide_point(x, y):
                     btn.active = True
-                    __break = True
-            i, j = CellStorage.get_ij(x, y)
-            if not __break:
-                if context.fake_drawing:
-                    if CellStorage.erase_mode:
-                        CellStorage.fake_del_by_figure(i, j, Global.fake_cells)
-                    elif CellStorage.draw_mode == CellStorage.point_mode:
-                        CellStorage.fake_create_with_del(i, j, Global.fake_cells)
-                    else:
-                        CellStorage.fake_create(i, j, Global.fake_cells)
-                elif CellStorage.erase_mode:
-                    CellStorage.del_by_figure(i, j)
-                elif CellStorage.draw_mode == CellStorage.point_mode:
-                    CellStorage.create_with_del(i, j)
-                else:
-                    CellStorage.create(i, j)
-        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            context.left_click_moving_time = time()
-        if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-            context.left_click_moving_time = 0.0
+                    break
+            else:
+                _paint_at(context, event.pos, click=True)
+                placed = True
+        if event.type == pygame.WINDOWFOCUSLOST or (event.type == pygame.MOUSEBUTTONUP and event.button == 1):
+            context.drag_cell = None
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 3:
             context.right_click_moving = True
         if event.type == pygame.MOUSEBUTTONUP and event.button == 3:
             context.right_click_moving = False
 
         if event.type == pygame.MOUSEMOTION:
-            if context.left_click_moving_time > 0 and time() - context.left_click_moving_time >= 0.1:
-                i, j = CellStorage.mouse_cell_coord()
-                if not context.fake_drawing:
-                    if CellStorage.erase_mode:
-                        CellStorage.del_by_figure(i, j)
-                    else:
-                        CellStorage.create(i, j)
-                else:
-                    if not CellStorage.erase_mode:
-                        CellStorage.fake_create(i, j, Global.fake_cells)
-                    else:
-                        CellStorage.fake_del_by_figure(i, j, Global.fake_cells)
+            _paint_at(context, event.pos)
             if context.right_click_moving:
                 CellStorage.x += event.rel[0]
                 CellStorage.y += event.rel[1]
@@ -168,58 +187,62 @@ def update_screen1(context: UIContext):
     for btn in context.buttons1:
         btn.action()
 
-    if Global.hidden_mode == 0:
-        for b in context.buttons1:
-            b.hidden = False
-    elif Global.hidden_mode == 1:
-        context.play_box.hidden = True
-    elif Global.hidden_mode == 2:
-        for b in context.buttons1:
-            b.hidden = True
+    if context.running_screen != 1 or not context.running:
+        return
 
-    if time() - Global.t >= Global.dt:
-        if context.keyboard['v'].is_holding():
-            CellStorage.left_frame()
-            CellStorage.pause = True
-            no_event = False
-        if context.keyboard['b'].is_holding():
+    now = time()
+    interval = _frame_interval(context)
+    seeking = _seeking(context)
+    if was_paused != CellStorage.pause or was_seeking != seeking or CellStorage.history.frame != initial_frame:
+        Global.t = now
+    if placed and now >= Global.t + interval:
+        # Present the newly placed pattern before its first generation.
+        Global.t = now
+    elif now >= Global.t + interval:
+        if context.keyboard['v'].is_holding() or context.keyboard['b'].is_holding():
+            CellStorage.history.move(-1 if context.keyboard['v'].hold else 1)
+            redraw = True
+        elif not seeking and not CellStorage.pause:
             CellStorage.right_frame()
-            CellStorage.pause = True
-            no_event = False
-        if not CellStorage.pause:
-            CellStorage.new_stage()
-        Global.t = time()
+            redraw = True
+        # Keep the cadence through timer jitter. After a stall drop elapsed
+        # time, never generations, so every phase gets its own display update.
+        Global.t += interval
+        if now >= Global.t + interval:
+            Global.t = now
 
-    if time() - Global.t_ui >= Global.dt_ui:
+    if now - Global.t_ui >= Global.dt_ui:
         if context.keyboard['6'].is_holding():
             CellStorage.decrease_default_transparency()
+            redraw = True
         if context.keyboard['7'].is_holding():
             CellStorage.increase_default_transparency()
-        Global.t_ui = time()
+            redraw = True
+        Global.t_ui = now
 
-    if time() - Global.t_music >= Global.dt_music and Global.use_music:
-        if not CellStorage.pause:
+    if now - Global.t_music >= Global.dt_music and Global.use_music:
+        if not seeking and not CellStorage.pause:
             CellStorage.play_music(Global.dt_music * 2)
-        Global.t_music = time()
+        Global.t_music = now
 
-    if context.slow_mode or time() - Global.t >= Global.dt:
-        if context.slow_mode or (no_event and CellStorage.pause):
-            CellStorage.extra_stage()
-        else:
-            Global.t = time()
+    if context.slow_mode and not seeking and not events:
+        CellStorage.history.prefetch()
+    if not redraw:
+        return
 
-    for cell in Global.fake_cells.keys():
-        CellStorage.s_draw(cell[0], cell[1], CellStorage.colors['fake'])
-    for cell in CellStorage.values():
-        cell.draw()
+    for button in context.buttons1:
+        button.hidden = Global.hidden_mode == 2 or (Global.hidden_mode == 1 and button is context.play_box)
+
+    screen = CellStorage.screen
+    screen.fill(CellStorage.colors["white"])
+    CellStorage.draw_field()
     i, j = CellStorage.mouse_cell_coord()
     CellStorage.draw_pale(i, j)
     if CellStorage.grid_mode:
         CellStorage.draw_grid()
 
     if context.print_info:
-        screen.blit(context.surf, (context.play_box.pos()[0], context.play_box.pos()[1] + context.play_box.height()),
-                    (0, context.shift_info_text_y, context.surf.get_width(), context.surf.get_height()))
+        draw_info(context, screen)
 
     context.save.dis_light()
     context.s2_inv.set_color("black")
@@ -227,23 +250,24 @@ def update_screen1(context: UIContext):
     context.play_box.set_color("black" if CellStorage.pause else "red")
     context.info.set_color("red" if context.print_info else "black")
     context.music_switch.set_color("red" if Global.use_music else "black")
-    context.slow_switch.hidden = not context.slow_mode
+    context.slow_switch.hidden |= not context.slow_mode
 
     for b in context.buttons1:
         b.blit()
 
     if Global.hidden_mode == 0:
-        blit_text(screen, f'{int(1 / Global.dt) if 1 / Global.dt == int(1 / Global.dt) else 1 / Global.dt} FPS', (
+        speed = f'{1 / Global.dt:g} FPS'
+        if interval > Global.dt:
+            speed += f' ({context.refresh_rate} Hz)'
+        blit_text(screen, speed, (
             context.play_box.pos()[0] + context.play_box.width(),
-            context.play_box.pos()[1] + context.play_box.height() // 4), pygame.font.SysFont('Courier New', 20))
+            context.play_box.pos()[1] + context.play_box.height() // 4), context.font)
 
     pygame.display.update()
 
 
-def update_screen2(context: UIContext):
-    screen = CellStorage.screen
-    screen.fill(CellStorage.colors["white"])
-    for event in pygame.event.get():
+def update_screen2(context: UIContext, events):
+    for event in events:
         if event.type == pygame.QUIT:
             context.running = False
 
@@ -279,6 +303,7 @@ def update_screen2(context: UIContext):
                 CellStorage.set_next_figure(empty_allow=True, s2=True)
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            context.drag_cell = None
             x, y = event.pos
             if context.s2_left.collide_point(x, y):
                 CellStorage.set_prev_figure(s2=True)
@@ -293,17 +318,12 @@ def update_screen2(context: UIContext):
             elif context.save.collide_point(x, y):
                 context.save.launch()
             else:
-                i, j = CellStorage.get_ij(x, y, s2=True)
-                CellStorage.upd_point(i, j, s2=True)
-
-        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            context.left_click_moving_time = time()
-        if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-            context.left_click_moving_time = 0.0
+                _paint_at(context, event.pos, click=True, inventory=True)
+        if event.type == pygame.WINDOWFOCUSLOST or (event.type == pygame.MOUSEBUTTONUP and event.button == 1):
+            context.drag_cell = None
 
         if event.type == pygame.MOUSEMOTION:
-            if context.left_click_moving_time > 0 and time() - context.left_click_moving_time >= 0.1:
-                CellStorage.upd_point_by_motion(s2=True)
+            _paint_at(context, event.pos, inventory=True)
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 4:
             x, y = event.pos
@@ -321,6 +341,10 @@ def update_screen2(context: UIContext):
     for btn in context.buttons2:
         btn.action()
 
+    if context.running_screen != 2 or not context.running:
+        return
+    screen = CellStorage.screen
+    screen.fill(CellStorage.colors["white"])
     CellStorage.s_draw(0, 0, CellStorage.colors['gray'], s2=True)
     CellStorage.draw_figure(s2=True)
     context.to_s1_text.blit()
@@ -333,13 +357,12 @@ def update_screen2(context: UIContext):
     if CellStorage.grid_mode:
         CellStorage.draw_grid(s2=True)
     if context.print_info:
-        screen.blit(context.surf, (context.play_box.pos()[0], context.play_box.pos()[1] + context.play_box.height()),
-                    (0, context.shift_info_text_y, context.surf.get_width(), context.surf.get_height()))
+        draw_info(context, screen)
     pygame.display.flip()
 
 
 def screen_quit_1(context: UIContext):
-    context.left_click_moving_time, context.right_click_moving, CellStorage.erase_mode = 0.0, False, False
+    context.drag_cell, context.right_click_moving, CellStorage.erase_mode = None, False, False
     for _btn in context.buttons1:
         _btn.hidden = False
 
@@ -349,26 +372,12 @@ def screen_quit_2(context: UIContext):
     screen_quit_1(context)
 
 
-# def hide_buttons():
-#     if Global.hidden_mode == 0:
-#         for _btn in buttons1:
-#             _btn.hidden = False
-#     elif Global.hidden_mode == 1:
-#         play_box.hidden = True
-#     elif Global.hidden_mode == 2:
-#         for _btn in buttons1:
-#             _btn.hidden = True
-
 def to_screen(sc: int, context: UIContext):
-    if sc == 1:
-        CellStorage.update_grid()
-    elif sc == 2:
-        CellStorage.update_grid(s2=True)
-
+    context.redraw = True
+    Global.t = time()
     if context.running_screen == sc:
         if sc == 2:
             screen_quit_2(context)
-        CellStorage.update_grid()
         context.running_screen = 1
         CellStorage.enter_s1()
         return

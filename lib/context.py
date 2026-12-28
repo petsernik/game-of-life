@@ -23,12 +23,14 @@ class UIContext:
     s2_left: Button
     s2_right: Button
     to_s1_text: Text
-    surf: pygame.Surface
+    surf: pygame.Surface | None
     info_rect: Rect
     colors: list
     font: pygame.font.Font
+    refresh_rate: int = 0
+    redraw: bool = True
     print_info: bool = False
     fake_drawing: bool = False
-    left_click_moving_time: float = 0.0
+    drag_cell: tuple[int, int] | None = None
     right_click_moving: bool = False
     slow_mode: bool = False

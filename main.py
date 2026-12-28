@@ -3,7 +3,6 @@ import os
 
 from get_building_path import get_building_path
 
-from screeninfo import get_monitors
 from time import time
 
 from globals import Global
@@ -12,7 +11,7 @@ from lib.screens import update_screen, to_screen
 from lib.cell import CellStorage
 from lib.context import UIContext
 from lib.keyboard import KeyboardKey
-from lib.rect import fill, Button, Text, blit_text, Rect, SaveBox
+from lib.rect import fill, Button, Text, Rect, SaveBox
 
 
 def get_img(str_path, k=None, size=None, color=None, can_be_less_size=False):
@@ -28,21 +27,19 @@ def get_img(str_path, k=None, size=None, color=None, can_be_less_size=False):
 
 
 def main():
-    pygame.init()
+    pygame.display.init()
+    pygame.font.init()
     pygame.display.set_caption('Conway\'s game of life')
-    monitor = get_monitors()[0]
-    width, height = monitor.width, monitor.height
+    width, height = pygame.display.get_desktop_sizes()[0]
     screen = pygame.display.set_mode((width, height), pygame.FULLSCREEN)
 
     # Initialize core components
     CellStorage.screen = screen
-    CellStorage.update_grid()
     CellStorage.x = CellStorage.x2 = (width - CellStorage.size) // 2
     CellStorage.y = CellStorage.y2 = (height - CellStorage.size) // 2
 
     # Game state initialization
     Global.t, Global.dt = time(), 1 / 4
-    Global.fake_cells = {}
     Global.hidden_mode = 0
     Global.use_music = False
     Global.t_music, Global.dt_music = Global.t, 1 / 2
@@ -107,17 +104,10 @@ def main():
                     can_be_less_size=True
                 ))
 
-    CellStorage.game_pause = CellStorage.pause
-
     CellStorage.update_figures()
     CellStorage.update_arts()
-    CellStorage.update_grid()
 
-    surf = pygame.Surface((3 * width // 10, 3 * height))
-    surf.fill(CellStorage.colors["white"])
-    blit_text(surf, Global.INFO_TEXT, (0, 0), pygame.font.SysFont('Courier New', 22))
-
-    info_rect = Rect((0, 0, surf.get_width(), height))
+    info_rect = Rect((0, 0, 3 * width // 10, height))
 
     context = UIContext(
         running=True,
@@ -136,10 +126,11 @@ def main():
         s2_left=s2_left,
         s2_right=s2_right,
         to_s1_text=to_s1_text,
-        surf=surf,
+        surf=None,
         info_rect=info_rect,
         colors=list(CellStorage.colors.keys()),
-        font=font
+        font=pygame.font.SysFont("Courier New", 20),
+        refresh_rate=pygame.display.get_current_refresh_rate(),
     )
 
     # Actions depend on context, so initializing after context

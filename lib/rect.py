@@ -1,11 +1,8 @@
-import ast
 from pathlib import Path
 from time import time
 import pygame.display
 
-from lib.cell import CellStorage, Cell, prepare_color
-
-from globals import Global
+from lib import snapshot
 
 
 class Rect:
@@ -46,15 +43,17 @@ def fill(surface, color):
 class Button(Rect):
     def __init__(self, image):
         super().__init__()
-        self.image = image
+        self.image = image.convert_alpha()
+        self._color = None
         self.rect = list(image.get_rect())
         self.hidden = False
         self.active = False
         self.__action = lambda: None
 
     def set_color(self, color):
-        self.image = self.image.convert_alpha()
-        fill(self.image, color)
+        if color != self._color:
+            fill(self.image, color)
+            self._color = color
 
     def set_action(self, action):
         self.__action = action
@@ -81,54 +80,20 @@ class SaveBox(Button):
         self.light = False
 
     def make_file(self):
-        f = open(self.prefix + self.text, 'w')
-        if self.prefix == '__parameters__':
-            f.write(f'{CellStorage.x} {CellStorage.y} {CellStorage.size}\n')
-            f.write(str(list(CellStorage.keys())) + '\n' + str(CellStorage.cell_colors()) + '\n')
-            CellStorage.update_figures()
-            f.write(f'{CellStorage.get_figure_i()}\n')
-            f.write(str(list(CellStorage.patterns)) + '\n')
-            f.write(f'{Global.dt}\n')
-            f.write(str(list(Global.fake_cells.keys())) + '\n')
-            f.write(f'{CellStorage.color}\n')
-            f.write(f'{Global.hidden_mode}\n')
-            f.write(f'{Global.use_music}\n')
-            # f.write(f'{CellStorage.frames()}\n')
-        f.close()
+        path = Path(self.prefix + self.text)
+        temp = path.with_name(path.name + ".tmp")
+        with temp.open("w", encoding="utf-8") as stream:
+            snapshot.save(stream)
+        temp.replace(path)
 
     def upd_by_file(self, full=True):
-        my_file = Path(self.prefix + self.text)
-        if my_file.is_file():
-            f = open(self.prefix + self.text, 'r')
+        path = Path(self.prefix + self.text)
+        if path.is_file():
             try:
-
-                if self.prefix == '__parameters__':
-                    _x, _y, z = map(float, f.readline().split())
-                    if full:
-                        CellStorage.x, CellStorage.y, CellStorage.size = _x, _y, z
-                    cords = ast.literal_eval(f.readline())
-                    _colors = ast.literal_eval(f.readline())
-                    CellStorage.clear()
-                    for _i in range(len(cords)):
-                        Cell(cords[_i][0], cords[_i][1], prepare_color(_colors[_i]))
-                    if full:
-                        _x, _y, _z = int(f.readline()), ast.literal_eval(f.readline()), float(f.readline())
-                        CellStorage.set_figure_i(_x)
-                        CellStorage.update_figures(_y)
-                        Global.dt = _z
-                        Global.dt_music = max(2 * _z, 1 / 2 ** 3)
-                        Global.fake_cells.clear()
-                        for _cell in ast.literal_eval(f.readline()):
-                            Global.fake_cells[_cell] = 1
-                        color = ast.literal_eval(f.readline())
-                        CellStorage.set_color(color)
-                        Global.hidden_mode = int(f.readline())
-                        Global.use_music = bool(f.readline())
-                    # CellStorage.read_frames(f.read line())
-            except Exception as exc:
-                print("Error when reading save-file: ", exc)
-            finally:
-                f.close()
+                with path.open(encoding="utf-8") as stream:
+                    snapshot.load(stream, full)
+            except (OSError, ValueError, SyntaxError, TypeError, KeyError, IndexError) as exc:
+                print("Error when reading save-file:", exc)
 
     def launch(self):
         self.timer = time()
